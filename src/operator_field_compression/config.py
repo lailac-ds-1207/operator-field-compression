@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field as dataclass_field
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +12,7 @@ class ModelConfig:
     name: str
     dtype: str = "bfloat16"
     device: str = "cuda"
-    target_patterns: list[str] = field(default_factory=list)
+    target_patterns: list[str] = dataclass_field(default_factory=list)
 
 
 @dataclass
@@ -48,19 +48,19 @@ class TrainConfig:
 
 @dataclass
 class EvaluationConfig:
-    representation_bits: list[int] = field(default_factory=lambda: [16, 8, 4])
-    baseline_bits: list[int] = field(default_factory=lambda: [8, 4, 3])
+    representation_bits: list[int] = dataclass_field(default_factory=lambda: [16, 8, 4])
+    baseline_bits: list[int] = dataclass_field(default_factory=lambda: [8, 4, 3])
     quant_group_size: int = 128
-    svd_rank_fractions: list[float] = field(default_factory=lambda: [0.5, 0.25, 0.125])
+    svd_rank_fractions: list[float] = dataclass_field(default_factory=lambda: [0.5, 0.25, 0.125])
 
 
 @dataclass
 class ExperimentConfig:
     model: ModelConfig
-    data: DataConfig = field(default_factory=DataConfig)
-    field: FieldConfig = field(default_factory=FieldConfig)
-    train: TrainConfig = field(default_factory=TrainConfig)
-    evaluation: EvaluationConfig = field(default_factory=EvaluationConfig)
+    data: DataConfig = dataclass_field(default_factory=DataConfig)
+    field: FieldConfig = dataclass_field(default_factory=FieldConfig)
+    train: TrainConfig = dataclass_field(default_factory=TrainConfig)
+    evaluation: EvaluationConfig = dataclass_field(default_factory=EvaluationConfig)
     seed: int = 42
     output_dir: str = "outputs/spike"
 
@@ -77,4 +77,3 @@ def load_config(path: str | Path) -> ExperimentConfig:
         seed=raw.get("seed", 42),
         output_dir=raw.get("output_dir", "outputs/spike"),
     )
-

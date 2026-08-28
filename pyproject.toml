@@ -10,8 +10,8 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
   "torch>=2.2",
-  "transformers>=4.44",
-  "datasets>=2.20",
+  "transformers>=4.44,<5",
+  "datasets>=2.20,<5",
   "pyyaml>=6.0",
   "tqdm>=4.66",
   "numpy>=1.26",
@@ -29,4 +29,3 @@ where = ["src"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
-
