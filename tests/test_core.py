@@ -47,6 +47,18 @@ def test_fields_reconstruct_expected_shapes():
         }
 
 
+def test_independent_field_supports_mixed_precision_assignment_and_backward():
+    specs, _, store = make_store()
+    field = IndependentBlockField(specs, 4, hidden_dim=8, depth=2, fourier_bands=2)
+    batch = store.get(torch.arange(len(store)))
+    with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        prediction = field(batch["tensor_ids"], batch["row_ids"], batch["col_ids"])
+        loss = prediction.square().mean()
+    loss.backward()
+    assert prediction.dtype == torch.float32
+    assert all(parameter.grad is not None for parameter in field.parameters())
+
+
 def test_rate_and_baselines_are_finite():
     weight = torch.randn(9, 7)
     quantized, quant_bits = grouped_symmetric_quantize(weight, bits=4, group_size=8)

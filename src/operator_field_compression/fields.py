@@ -76,7 +76,8 @@ class IndependentBlockField(nn.Module):
             spec = self.specs[tensor_id]
             row = row_ids[selected].float() / max(spec.row_blocks - 1, 1) * 2 - 1
             col = col_ids[selected].float() / max(spec.col_blocks - 1, 1) * 2 - 1
-            output[selected] = self.generators[tensor_id](coordinate_features(row, col, self.fourier_bands))
+            prediction = self.generators[tensor_id](coordinate_features(row, col, self.fourier_bands))
+            output[selected] = prediction.to(output.dtype)
         return output
 
 
@@ -90,4 +91,3 @@ def fake_quantized_copy(model: nn.Module, bits: int) -> nn.Module:
             scale = parameter.abs().amax().clamp_min(1e-12) / levels
             parameter.copy_((parameter / scale).round().clamp(-levels, levels) * scale)
     return clone
-
