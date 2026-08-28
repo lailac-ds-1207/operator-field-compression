@@ -5,7 +5,7 @@ from torch import nn
 
 from operator_field_compression.baselines import grouped_symmetric_quantize, truncated_svd
 from operator_field_compression.fields import IndependentBlockField, SharedBlockField, fake_quantized_copy
-from operator_field_compression.metrics import parameter_bits, weight_metrics
+from operator_field_compression.metrics import activation_distortion, parameter_bits, replaced_weights, weight_metrics
 from operator_field_compression.targets import BlockStore, select_linear_weights
 from operator_field_compression.training import reconstruct
 
@@ -64,3 +64,24 @@ def test_fake_quantized_field_keeps_parameter_count():
     parameter_count = sum(parameter.numel() for parameter in field.parameters())
     scale_count = sum(1 for _ in field.parameters())
     assert parameter_bits(quantized, 4) == parameter_count * 4 + scale_count * 16
+
+
+def test_activation_distortion_and_weight_replacement():
+    model = nn.ModuleDict({"proj": nn.Linear(3, 2, bias=False)})
+    inputs = [torch.tensor([[0, 1, 2]], dtype=torch.long)]
+
+    class Wrapper(nn.Module):
+        def __init__(self, projection):
+            super().__init__()
+            self.proj = projection
+
+        def forward(self, input_ids):
+            return self.proj(input_ids.float())
+
+    wrapper = Wrapper(model["proj"])
+    original = wrapper.proj.weight.detach().clone()
+    assert activation_distortion(wrapper, {"proj": original}, inputs, torch.device("cpu")) == 0.0
+    replacement = torch.zeros_like(original)
+    with replaced_weights(wrapper, {"proj": replacement}):
+        assert wrapper.proj.weight.count_nonzero() == 0
+    assert torch.equal(wrapper.proj.weight, original)

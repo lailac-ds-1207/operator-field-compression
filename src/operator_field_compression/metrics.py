@@ -30,10 +30,6 @@ def model_modules(model: nn.Module, names: set[str]) -> dict[str, nn.Module]:
 @contextmanager
 def replaced_weights(model: nn.Module, candidate: dict[str, torch.Tensor]) -> Iterator[None]:
     modules = model_modules(model, set(candidate))
-    prepared = {
-        name: candidate[name].to(device=device, dtype=module.weight.dtype)
-        for name, module in modules.items()
-    }
     originals: dict[str, torch.Tensor] = {}
     try:
         with torch.no_grad():
@@ -68,6 +64,10 @@ def activation_distortion(
     device: torch.device,
 ) -> float:
     modules = model_modules(model, set(candidate))
+    prepared = {
+        name: candidate[name].to(device=device, dtype=module.weight.dtype)
+        for name, module in modules.items()
+    }
     totals = {"error": 0.0, "signal": 0.0}
     handles = []
 
