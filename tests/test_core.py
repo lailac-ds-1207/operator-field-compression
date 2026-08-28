@@ -1,0 +1,66 @@
+import math
+
+import torch
+from torch import nn
+
+from operator_field_compression.baselines import grouped_symmetric_quantize, truncated_svd
+from operator_field_compression.fields import IndependentBlockField, SharedBlockField, fake_quantized_copy
+from operator_field_compression.metrics import parameter_bits, weight_metrics
+from operator_field_compression.targets import BlockStore, select_linear_weights
+from operator_field_compression.training import reconstruct
+
+
+class TinyModel(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.layers = nn.ModuleList([nn.ModuleDict({"q_proj": nn.Linear(7, 5, bias=False)}) for _ in range(2)])
+
+
+def make_store():
+    model = TinyModel()
+    specs, weights = select_linear_weights(model, [r"layers\.\d+\.q_proj$"], block_size=4)
+    return specs, weights, BlockStore(specs, weights, 4)
+
+
+def test_block_store_covers_edge_blocks():
+    specs, weights, store = make_store()
+    assert len(specs) == 2
+    assert len(store) == 2 * math.ceil(5 / 4) * math.ceil(7 / 4)
+    last = store.get(torch.tensor([len(store) - 1]))
+    assert last["masks"].sum().item() == 3
+    expected = weights[specs[-1].name][4:5, 4:7]
+    assert torch.equal(last["values"].view(4, 4)[0, :3], expected[0])
+    assert last["values"].view(4, 4)[:, 3:].count_nonzero() == 0
+
+
+def test_fields_reconstruct_expected_shapes():
+    specs, weights, store = make_store()
+    device = torch.device("cpu")
+    fields = [
+        IndependentBlockField(specs, 4, hidden_dim=8, depth=2, fourier_bands=2),
+        SharedBlockField(specs, 4, latent_dim=3, module_dim=2, hidden_dim=8, depth=2, fourier_bands=2),
+    ]
+    for field in fields:
+        candidate = reconstruct(field, store, device, batch_size=3)
+        assert {name: value.shape for name, value in candidate.items()} == {
+            name: value.shape for name, value in weights.items()
+        }
+
+
+def test_rate_and_baselines_are_finite():
+    weight = torch.randn(9, 7)
+    quantized, quant_bits = grouped_symmetric_quantize(weight, bits=4, group_size=8)
+    low_rank, svd_bits = truncated_svd(weight, rank_fraction=0.5)
+    assert quantized.shape == weight.shape and quant_bits > 0
+    assert low_rank.shape == weight.shape and svd_bits > 0
+    metrics = weight_metrics({"w": weight}, {"w": quantized})
+    assert 0 <= metrics["relative_weight_mse"] < 1
+
+
+def test_fake_quantized_field_keeps_parameter_count():
+    specs, _, _ = make_store()
+    field = SharedBlockField(specs, 4, 3, 2, 8, 2, 2)
+    quantized = fake_quantized_copy(field, 4)
+    parameter_count = sum(parameter.numel() for parameter in field.parameters())
+    scale_count = sum(1 for _ in field.parameters())
+    assert parameter_bits(quantized, 4) == parameter_count * 4 + scale_count * 16

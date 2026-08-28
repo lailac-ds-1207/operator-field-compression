@@ -1,0 +1,35 @@
+seed: 42
+model:
+  name: Qwen/Qwen2.5-0.5B
+  dtype: bfloat16
+  device: cuda
+  target_patterns:
+    - 'model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v_proj|o_proj)$'
+data:
+  dataset: wikitext
+  subset: wikitext-2-raw-v1
+  split: test
+  text_column: text
+  sequence_length: 512
+  max_sequences: 32
+field:
+  block_size: 16
+  latent_dim: 32
+  module_dim: 16
+  hidden_dim: 128
+  depth: 3
+  fourier_bands: 8
+train:
+  steps: 4000
+  batch_size: 64
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  log_every: 100
+  amp: true
+evaluation:
+  representation_bits: [16, 8, 4]
+  baseline_bits: [8, 4, 3]
+  quant_group_size: 128
+  svd_rank_fractions: [0.5, 0.25, 0.125]
+output_dir: outputs/qwen2.5-0.5b-spike
+
