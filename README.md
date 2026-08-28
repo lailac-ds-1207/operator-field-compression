@@ -101,9 +101,39 @@ ofc configs/smoke.yaml
 - `delta_ppl`: 동일 evaluation text에서의 whole-model distortion `D_F`
 - `fit_seconds`: offline compression cost
 
+추가 진단 metric:
+
+- `reconstruction_energy_ratio`: `||W_hat||² / ||W||²`; zero predictor인지 nonzero noise인지 구분
+- `cosine_similarity`: 원본과 reconstruction의 전역 방향 정렬 정도
+- `per_tensor`: tensor별 reconstruction error, energy ratio, cosine
+
 핵심 비교는 같은 `delta_ppl` 또는 retention 허용치에서 G0와 G1의
 `bits_per_original_parameter`입니다. G1이 왼쪽으로 이동해야 cross-tensor sharing의 증거가
 됩니다. G1이 G0와 비슷하거나 group quantization에도 크게 지면 G2/G3로 확장하지 않습니다.
+
+## G0 representability 진단
+
+최초 전체 spike에서 G0/G1의 relative weight MSE가 zero-predictor 수준에 머물렀기 때문에,
+G1/G2 확장 전에 단일 tensor를 충분히 overfit하는 진단을 먼저 실행합니다.
+
+```bash
+cd /workspace/operator-field-compression
+git pull --ff-only origin main
+bash scripts/run_g0_diagnostic.sh
+```
+
+기본 진단은 `model.layers.0.self_attn.q_proj` 하나의 모든 16×16 block을 100 epoch씩
+빠짐없이 순회합니다. 다음 representation을 비교합니다.
+
+- `coordinate_h*`: 기존 Fourier coordinate G0의 hidden capacity sweep
+- `block_latent_z*`: 좌표 smoothness 가정을 제거한 block별 latent + decoder
+- `direct_block_lookup`: block output을 직접 학습하는 optimizer/reconstruction plumbing control
+
+결과는 `outputs/g0-single-tensor-diagnostic/diagnostic_results.json`에 candidate별로 즉시
+저장됩니다. `direct_block_lookup`조차 수렴하지 않으면 optimizer/objective/pipeline 문제이고,
+lookup은 수렴하지만 coordinate만 실패하면 matrix index의 spatial smoothness 가정이 원인입니다.
+`relative_weight_mse <= 0.2`인 candidate만 activation distortion과 PPL을 계산해 명백히 실패한
+representation에 evaluation 시간을 쓰지 않습니다.
 
 ## 실험상 주의점
 

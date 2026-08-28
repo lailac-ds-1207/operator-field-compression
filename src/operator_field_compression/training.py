@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import math
 import random
 from collections.abc import Callable
 
 import torch
 from torch import nn
-from tqdm import trange
+from tqdm import tqdm
 
 from .config import TrainConfig
 from .targets import BlockStore, TensorSpec
@@ -23,21 +24,48 @@ def fit_field(
     use_amp = config.amp and device.type == "cuda"
     scaler = torch.cuda.amp.GradScaler(enabled=use_amp)
     history: list[float] = []
-    for step in trange(config.steps, desc=field.__class__.__name__):
-        ids = torch.tensor(random.choices(range(len(store)), k=config.batch_size))
+
+    if config.epochs is not None:
+        if config.sampling != "epoch":
+            raise ValueError("train.epochs requires train.sampling: epoch")
+        total_steps = config.epochs * math.ceil(len(store) / config.batch_size)
+
+        def batch_ids():
+            for _ in range(config.epochs):
+                permutation = torch.randperm(len(store))
+                for start in range(0, len(store), config.batch_size):
+                    yield permutation[start : start + config.batch_size]
+    else:
+        total_steps = config.steps
+
+        def batch_ids():
+            for _ in range(config.steps):
+                yield torch.tensor(random.choices(range(len(store)), k=config.batch_size))
+
+    progress = tqdm(batch_ids(), total=total_steps, desc=field.__class__.__name__)
+    for step, ids in enumerate(progress):
         batch = {key: value.to(device, non_blocking=True) for key, value in store.get(ids).items()}
         optimizer.zero_grad(set_to_none=True)
         with torch.autocast(device_type=device.type, dtype=torch.bfloat16, enabled=use_amp):
             prediction = field(batch["tensor_ids"], batch["row_ids"], batch["col_ids"])
             squared = ((prediction - batch["values"]) ** 2) * batch["masks"]
-            denominator = (batch["values"].square() * batch["masks"]).sum(dim=1).clamp_min(1e-8)
-            loss = (squared.sum(dim=1) / denominator).mean()
+            signal = batch["values"].square() * batch["masks"]
+            if config.loss == "block_relative":
+                loss = (squared.sum(dim=1) / signal.sum(dim=1).clamp_min(1e-8)).mean()
+            elif config.loss == "global_relative":
+                loss = squared.sum() / signal.sum().clamp_min(1e-8)
+            elif config.loss == "mse":
+                loss = squared.sum() / batch["masks"].sum().clamp_min(1)
+            else:
+                raise ValueError(f"Unknown train.loss: {config.loss}")
         scaler.scale(loss).backward()
         scaler.step(optimizer)
         scaler.update()
         history.append(float(loss.detach()))
         if (step + 1) % config.log_every == 0:
-            logger(f"step={step + 1} relative_block_mse={sum(history[-config.log_every:]) / config.log_every:.6g}")
+            mean_loss = sum(history[-config.log_every:]) / config.log_every
+            progress.set_postfix(loss=f"{mean_loss:.4g}")
+            logger(f"step={step + 1}/{total_steps} {config.loss}={mean_loss:.6g}")
     return history
 
 

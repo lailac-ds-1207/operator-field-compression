@@ -8,12 +8,32 @@ import torch.nn.functional as F
 from torch import nn
 
 
-def weight_metrics(reference: dict[str, torch.Tensor], candidate: dict[str, torch.Tensor]) -> dict[str, float]:
-    error, signal = 0.0, 0.0
+def weight_metrics(reference: dict[str, torch.Tensor], candidate: dict[str, torch.Tensor]) -> dict[str, object]:
+    error, signal, reconstruction_energy, dot = 0.0, 0.0, 0.0, 0.0
+    per_tensor: dict[str, dict[str, float]] = {}
     for name, weight in reference.items():
-        error += float((weight - candidate[name]).square().sum())
-        signal += float(weight.square().sum())
-    return {"relative_weight_mse": error / max(signal, 1e-30), "relative_weight_rmse": (error / max(signal, 1e-30)) ** 0.5}
+        estimate = candidate[name]
+        tensor_error = float((weight - estimate).square().sum())
+        tensor_signal = float(weight.square().sum())
+        tensor_energy = float(estimate.square().sum())
+        tensor_dot = float((weight * estimate).sum())
+        error += tensor_error
+        signal += tensor_signal
+        reconstruction_energy += tensor_energy
+        dot += tensor_dot
+        per_tensor[name] = {
+            "relative_weight_mse": tensor_error / max(tensor_signal, 1e-30),
+            "reconstruction_energy_ratio": tensor_energy / max(tensor_signal, 1e-30),
+            "cosine_similarity": tensor_dot / max((tensor_signal * tensor_energy) ** 0.5, 1e-30),
+        }
+    relative_mse = error / max(signal, 1e-30)
+    return {
+        "relative_weight_mse": relative_mse,
+        "relative_weight_rmse": relative_mse**0.5,
+        "reconstruction_energy_ratio": reconstruction_energy / max(signal, 1e-30),
+        "cosine_similarity": dot / max((signal * reconstruction_energy) ** 0.5, 1e-30),
+        "per_tensor": per_tensor,
+    }
 
 
 def parameter_bits(module: nn.Module, bits: int, metadata_bytes: int = 0) -> int:

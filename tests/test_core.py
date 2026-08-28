@@ -4,10 +4,17 @@ import torch
 from torch import nn
 
 from operator_field_compression.baselines import grouped_symmetric_quantize, truncated_svd
-from operator_field_compression.fields import IndependentBlockField, SharedBlockField, fake_quantized_copy
+from operator_field_compression.config import TrainConfig
+from operator_field_compression.fields import (
+    DirectBlockLookupField,
+    IndependentBlockField,
+    IndependentBlockLatentField,
+    SharedBlockField,
+    fake_quantized_copy,
+)
 from operator_field_compression.metrics import activation_distortion, parameter_bits, replaced_weights, weight_metrics
 from operator_field_compression.targets import BlockStore, select_linear_weights
-from operator_field_compression.training import reconstruct
+from operator_field_compression.training import fit_field, reconstruct
 
 
 class TinyModel(nn.Module):
@@ -39,6 +46,8 @@ def test_fields_reconstruct_expected_shapes():
     fields = [
         IndependentBlockField(specs, 4, hidden_dim=8, depth=2, fourier_bands=2),
         SharedBlockField(specs, 4, latent_dim=3, module_dim=2, hidden_dim=8, depth=2, fourier_bands=2),
+        IndependentBlockLatentField(specs, 4, latent_dim=3, hidden_dim=8, depth=2),
+        DirectBlockLookupField(specs, 4),
     ]
     for field in fields:
         candidate = reconstruct(field, store, device, batch_size=3)
@@ -59,6 +68,16 @@ def test_independent_field_supports_mixed_precision_assignment_and_backward():
     assert all(parameter.grad is not None for parameter in field.parameters())
 
 
+def test_direct_lookup_reconstructs_block_addressing_exactly():
+    specs, weights, store = make_store()
+    field = DirectBlockLookupField(specs, 4)
+    all_blocks = store.get(torch.arange(len(store)))
+    with torch.no_grad():
+        field.blocks.weight.copy_(all_blocks["values"])
+    candidate = reconstruct(field, store, torch.device("cpu"))
+    assert weight_metrics(weights, candidate)["relative_weight_mse"] == 0.0
+
+
 def test_rate_and_baselines_are_finite():
     weight = torch.randn(9, 7)
     quantized, quant_bits = grouped_symmetric_quantize(weight, bits=4, group_size=8)
@@ -67,6 +86,8 @@ def test_rate_and_baselines_are_finite():
     assert low_rank.shape == weight.shape and svd_bits > 0
     metrics = weight_metrics({"w": weight}, {"w": quantized})
     assert 0 <= metrics["relative_weight_mse"] < 1
+    assert metrics["reconstruction_energy_ratio"] > 0
+    assert -1.000001 <= metrics["cosine_similarity"] <= 1.000001
 
 
 def test_fake_quantized_field_keeps_parameter_count():
@@ -97,3 +118,21 @@ def test_activation_distortion_and_weight_replacement():
     with replaced_weights(wrapper, {"proj": replacement}):
         assert wrapper.proj.weight.count_nonzero() == 0
     assert torch.equal(wrapper.proj.weight, original)
+
+
+def test_epoch_sampling_visits_complete_store():
+    specs, _, store = make_store()
+    field = DirectBlockLookupField(specs, 4)
+    config = TrainConfig(
+        steps=0,
+        epochs=2,
+        sampling="epoch",
+        loss="global_relative",
+        batch_size=3,
+        learning_rate=1e-2,
+        weight_decay=0.0,
+        log_every=100,
+        amp=False,
+    )
+    history = fit_field(field, store, config, torch.device("cpu"), logger=lambda _: None)
+    assert len(history) == 2 * math.ceil(len(store) / 3)

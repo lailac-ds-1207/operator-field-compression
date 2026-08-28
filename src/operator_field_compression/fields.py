@@ -28,6 +28,23 @@ def make_mlp(in_dim: int, hidden_dim: int, depth: int, out_dim: int) -> nn.Seque
     return nn.Sequential(*layers)
 
 
+class BlockAddressing(nn.Module):
+    """Maps (tensor, row block, column block) coordinates to a unique block id."""
+
+    def __init__(self, specs: list[TensorSpec]):
+        super().__init__()
+        offsets, total = [], 0
+        for spec in specs:
+            offsets.append(total)
+            total += spec.row_blocks * spec.col_blocks
+        self.total_blocks = total
+        self.register_buffer("block_offsets", torch.tensor(offsets, dtype=torch.long))
+        self.register_buffer("col_blocks", torch.tensor([spec.col_blocks for spec in specs], dtype=torch.long))
+
+    def block_ids(self, tensor_ids: torch.Tensor, row_ids: torch.Tensor, col_ids: torch.Tensor) -> torch.Tensor:
+        return self.block_offsets[tensor_ids] + row_ids * self.col_blocks[tensor_ids] + col_ids
+
+
 class SharedBlockField(nn.Module):
     """G1: one generator, independent tensor latents, and module embeddings."""
 
@@ -79,6 +96,41 @@ class IndependentBlockField(nn.Module):
             prediction = self.generators[tensor_id](coordinate_features(row, col, self.fourier_bands))
             output[selected] = prediction.to(output.dtype)
         return output
+
+
+class IndependentBlockLatentField(BlockAddressing):
+    """G0 ablation without spatial smoothness: a latent per block and decoder per tensor."""
+
+    def __init__(self, specs: list[TensorSpec], block_size: int, latent_dim: int, hidden_dim: int, depth: int):
+        super().__init__(specs)
+        self.specs = specs
+        self.block_size = block_size
+        self.block_latents = nn.Embedding(self.total_blocks, latent_dim)
+        self.generators = nn.ModuleList(
+            [make_mlp(latent_dim, hidden_dim, depth, block_size**2) for _ in specs]
+        )
+
+    def forward(self, tensor_ids: torch.Tensor, row_ids: torch.Tensor, col_ids: torch.Tensor) -> torch.Tensor:
+        output = torch.empty(len(tensor_ids), self.block_size**2, device=tensor_ids.device)
+        block_ids = self.block_ids(tensor_ids, row_ids, col_ids)
+        for tensor_id in tensor_ids.unique().tolist():
+            selected = tensor_ids == tensor_id
+            prediction = self.generators[tensor_id](self.block_latents(block_ids[selected]))
+            output[selected] = prediction.to(output.dtype)
+        return output
+
+
+class DirectBlockLookupField(BlockAddressing):
+    """Optimizer/plumbing control with one independently learned output vector per block."""
+
+    def __init__(self, specs: list[TensorSpec], block_size: int):
+        super().__init__(specs)
+        self.block_size = block_size
+        self.blocks = nn.Embedding(self.total_blocks, block_size**2)
+        nn.init.zeros_(self.blocks.weight)
+
+    def forward(self, tensor_ids: torch.Tensor, row_ids: torch.Tensor, col_ids: torch.Tensor) -> torch.Tensor:
+        return self.blocks(self.block_ids(tensor_ids, row_ids, col_ids))
 
 
 def fake_quantized_copy(model: nn.Module, bits: int) -> nn.Module:

@@ -22,6 +22,7 @@ dev = ["pytest>=8.0"]
 
 [project.scripts]
 ofc = "operator_field_compression.cli:main"
+ofc-diagnose = "operator_field_compression.diagnostic_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

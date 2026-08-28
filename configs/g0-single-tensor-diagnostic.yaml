@@ -1,0 +1,40 @@
+seed: 42
+model:
+  name: Qwen/Qwen2.5-0.5B
+  dtype: bfloat16
+  device: cuda
+  target_patterns:
+    - 'model\.layers\.0\.self_attn\.q_proj$'
+data:
+  dataset: wikitext
+  subset: wikitext-2-raw-v1
+  split: test
+  text_column: text
+  sequence_length: 512
+  max_sequences: 8
+field:
+  block_size: 16
+  hidden_dim: 128
+  depth: 3
+  fourier_bands: 8
+train:
+  epochs: 100
+  steps: 0
+  sampling: epoch
+  loss: global_relative
+  batch_size: 128
+  learning_rate: 0.001
+  weight_decay: 0.0
+  log_every: 100
+  amp: true
+diagnostic:
+  coordinate_hidden_dims: [128, 256, 512, 768, 1024]
+  block_latent_dims: [32, 128]
+  block_latent_hidden_dim: 256
+  include_direct_lookup: true
+  representation_bits: 16
+  functional_eval: true
+  activation_sequences: 4
+  ppl_weight_mse_threshold: 0.2
+output_dir: outputs/g0-single-tensor-diagnostic
+
