@@ -23,10 +23,59 @@ operator를 대상으로 삼지 않은 이유는, attention family에서 G0→G1
 
 ## RunPod에서 실행
 
-권장 시작점은 CUDA 12 계열 PyTorch template과 VRAM 24GB 이상입니다. 저장소를 clone한 뒤:
+### GPU 추천
+
+현재 `Qwen2.5-0.5B`의 attention Q/K/V/O만 fitting하는 기본 설정에는 **RTX 4090 24GB
+1장**을 권장합니다. 모델, 원본 target weight, reconstruction candidate와 activation 평가가
+한 장에 들어가며 G0/G1의 작은 MLP를 반복 학습할 때 48GB Ampere 카드보다 빠른 편입니다.
+이 코드는 single-GPU이므로 4090 두 장을 빌려도 자동으로 빨라지지 않습니다.
+
+| 용도 | GPU | 판단 |
+|---|---|---|
+| 가장 저렴한 smoke test | RTX 3090 24GB | 실행 가능하지만 4090보다 느림 |
+| **현재 실험 권장** | **RTX 4090 24GB** | 기본 config의 속도/비용 균형이 가장 좋음 |
+| MLP projection까지 target 확대 | RTX A6000 또는 A40 48GB | reconstruction과 activation 평가의 VRAM 여유 확보 |
+| 1B 이상 모델·전체 operator sweep | A100 80GB | 현재 단계에는 과투자, 확장 실험에서만 고려 |
+
+2026-08-28 RunPod 표시 가격 기준 Community Cloud는 RTX 3090 약 $0.22/hr, RTX 4090
+약 $0.34/hr, RTX A6000/A40 약 $0.33/$0.35/hr부터입니다. Secure Cloud는 대체로 더
+비싸며, 지역과 재고에 따라 가격이 달라지므로 생성 직전에 [RunPod GPU 가격표][runpod-pricing]를
+다시 확인하십시오.
+
+Pod 설정 권장값:
+
+- Template: RunPod PyTorch, CUDA 12 계열
+- GPU: RTX 4090 1장
+- Container disk: 최소 30GB
+- Persistent volume: 50GB 이상, 반복 sweep이면 100GB
+- Volume mount path: `/workspace`
+
+`/workspace`에 persistent volume을 연결하면 Pod를 삭제해도 model cache와 결과를 보존할 수
+있습니다. Community Cloud는 싸지만 장시간 실험의 안정성이나 보안 요구가 중요하면 Secure
+Cloud를 선택하십시오.
+
+### 새 Pod에서 GitHub 소스 가져오기
+
+RunPod Web Terminal 또는 SSH 터미널을 열고 `/workspace`에서 저장소를 clone합니다.
 
 ```bash
+cd /workspace
+git clone https://github.com/lailac-ds-1207/operator-field-compression.git
 cd operator-field-compression
+git switch main
+```
+
+이미 한 번 clone한 Pod/volume이라면 새로 clone하지 말고 다음처럼 갱신합니다.
+
+```bash
+cd /workspace/operator-field-compression
+git pull --ff-only origin main
+```
+
+GPU와 CUDA가 보이는지 확인한 다음 설치 및 실험을 시작합니다.
+
+```bash
+nvidia-smi
 bash scripts/run_runpod.sh
 ```
 
@@ -77,3 +126,4 @@ pytest -q
 코드 구조는 `targets.py`(operator/block indexing), `fields.py`(G0/G1),
 `training.py`(fitting/reconstruction), `baselines.py`, `metrics.py`, `experiment.py` 순서입니다.
 
+[runpod-pricing]: https://www.runpod.io/pricing
